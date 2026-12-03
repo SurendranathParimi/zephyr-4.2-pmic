@@ -368,6 +368,15 @@ static const uint32_t flash_xspi_w25q128_lut[][5] = {
 			     0x00),
 	}};
 
+/* JEDEC ID constants */
+#define JEDEC_ID_MT25QU128ABA_1 0x20
+#define JEDEC_ID_MT25QU128ABA_2 0xBB
+#define JEDEC_ID_MT25QU128ABA_3 0x08
+
+#define JEDEC_ID_W25Q128JWBIQ_1 0xEF
+#define JEDEC_ID_W25Q128JWBIQ_2 0x40
+#define JEDEC_ID_W25Q128JWBIQ_3 0x18
+
 /* Memory devices table. */
 static struct memc_xspi_dev_config device_configs[] = {
 	{
@@ -707,6 +716,50 @@ static int flash_mcux_xspi_read_jedec_id(const struct device *dev, uint8_t *id)
 }
 #endif /* CONFIG_FLASH_JESD216_API */
 
+static struct memc_xspi_dev_config *flash_mcux_xspi_detect_by_jedec_id(
+	const struct device *xspi_dev, uint32_t lut_base, uint32_t lut_count)
+{
+	uint8_t jedec_id[3] = {0};
+	xspi_transfer_t flashXfer = {0};
+	int ret;
+
+	/* Setup transfer to read JEDEC ID using standard SPI Read ID command (0x9F) */
+	flashXfer.cmdType = kXSPI_Read;
+	flashXfer.targetGroup = kXSPI_TargetGroup0;
+	flashXfer.seqIndex = MT25QU_CMD_READ_STATUS;  /* Use a basic read sequence */
+	flashXfer.data = (uint32_t *)jedec_id;
+	flashXfer.dataSize = 3;
+	flashXfer.lockArbitration = false;
+
+	ret = memc_mcux_xspi_transfer(xspi_dev, &flashXfer);
+	if (ret < 0) {
+		LOG_ERR("Failed to read JEDEC ID: %d", ret);
+		return NULL;
+	}
+
+	LOG_INF("JEDEC ID: 0x%02X 0x%02X 0x%02X", jedec_id[0], jedec_id[1], jedec_id[2]);
+
+	/* Check for Micron MT25QU128ABA */
+	if (jedec_id[0] == JEDEC_ID_MT25QU128ABA_1 &&
+	    jedec_id[1] == JEDEC_ID_MT25QU128ABA_2 &&
+	    jedec_id[2] == JEDEC_ID_MT25QU128ABA_3) {
+		LOG_INF("Detected Micron MT25QU128ABA");
+		return &device_configs[1];  /* mt25qu128aba config */
+	}
+
+	/* Check for Winbond W25Q128JWBIQ */
+	if (jedec_id[0] == JEDEC_ID_W25Q128JWBIQ_1 &&
+	    jedec_id[1] == JEDEC_ID_W25Q128JWBIQ_2 &&
+	    jedec_id[2] == JEDEC_ID_W25Q128JWBIQ_3) {
+		LOG_INF("Detected Winbond W25Q128JWBIQ");
+		return &device_configs[2];  /* w25q128jwbiq config */
+	}
+
+	LOG_WRN("Unknown JEDEC ID, falling back to device tree name");
+	return NULL;
+}
+
+
 static int flash_mcux_xspi_probe(const struct device *dev)
 {
 	const struct flash_mcux_xspi_config *flash_config =
@@ -723,13 +776,18 @@ static int flash_mcux_xspi_probe(const struct device *dev)
 		memc_xspi_wait_bus_idle(xspi_dev);
 	}
 
-	/* Setup the specific flash parameters. */
-	for (uint32_t i = 0; i < ARRAY_SIZE(device_configs); i++) {
-		if (strncmp(device_configs[i].name_prefix, data->dev_name,
-				strlen(device_configs[i].name_prefix)) == 0) {
-			flash_dev_config = &device_configs[i];
-			data->is_opi = flash_dev_config->is_opi;
-			break;
+	/* Try to detect flash chip by JEDEC ID first */
+	flash_dev_config = flash_mcux_xspi_detect_by_jedec_id(xspi_dev, 0, 0);
+
+	/* If JEDEC ID detection failed, fall back to device tree name matching */
+	if (flash_dev_config == NULL) {
+		LOG_INF("JEDEC ID detection did not match, using device tree name: %s", data->dev_name);
+		for (uint32_t i = 0; i < ARRAY_SIZE(device_configs); i++) {
+			if (strncmp(device_configs[i].name_prefix, data->dev_name,
+					strlen(device_configs[i].name_prefix)) == 0) {
+				flash_dev_config = &device_configs[i];
+				break;
+			}
 		}
 	}
 
@@ -739,6 +797,8 @@ static int flash_mcux_xspi_probe(const struct device *dev)
 			ret = -ENOTSUP;
 			break;
 		}
+
+		data->is_opi = flash_dev_config->is_opi;
 
 		/* Set special device configurations. */
 		dev_config = &flash_dev_config->xspi_dev_config;
