@@ -1,7 +1,13 @@
 # Copyright 2024-2025 NXP
 # SPDX-License-Identifier: Apache-2.0
 
-description: NXP XSPI Flash Controller
+description: |
+  NXP XSPI Flash Controller.
+
+  When device-name is mt25qu128aba or w25q128jwbiq, the driver probes the
+  flash using the single-line JEDEC ID command and selects the corresponding
+  configuration. Both devices must use the same 16 MiB flash layout. The
+  devicetree jedec-id property is not used to select or validate these parts.
 
 compatible: "nxp,xspi-nor"
 

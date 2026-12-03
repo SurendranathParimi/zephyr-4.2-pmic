@@ -77,6 +77,14 @@ int memc_xspi_set_device_config(const struct device *dev, const xspi_device_conf
 	return 0;
 }
 
+void memc_mcux_xspi_update_lut(const struct device *dev, uint8_t index,
+			       const uint32_t *lut_array, uint8_t lut_count)
+{
+	struct memc_mcux_xspi_data *data = dev->data;
+
+	XSPI_UpdateLUT(data->base, index, lut_array, lut_count);
+}
+
 uint32_t memc_mcux_xspi_get_ahb_address(const struct device *dev)
 {
 	return ((const struct memc_mcux_xspi_data *)dev->data)->amba_address;

@@ -71,6 +71,9 @@ int memc_mcux_xspi_transfer(const struct device *dev, xspi_transfer_t *xfer);
 int memc_xspi_set_device_config(const struct device *dev, const xspi_device_config_t *device_config,
 				const uint32_t *lut_array, uint8_t lut_count);
 
+void memc_mcux_xspi_update_lut(const struct device *dev, uint8_t index,
+			       const uint32_t *lut_array, uint8_t lut_count);
+
 /**
  * @brief Get AHB address for XSPI
  *

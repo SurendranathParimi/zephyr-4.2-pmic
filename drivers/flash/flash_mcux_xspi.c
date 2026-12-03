@@ -50,6 +50,7 @@ enum {
 	MT25QU_CMD_WRITE_ENABLE         = 3,  /* seq3  - Write Enable (0x06)           */
 	MT25QU_CMD_WRITE_ENABLE_OPI     = 4,  /* seq4  - unused (OPI not applicable for QSPI device) */
 	MT25QU_CMD_ERASE_SECTOR         = 5,  /* seq5  - 4KB Subsector Erase (0x20)    */
+	MT25QU_CMD_READ_ID              = 7,
 	MT25QU_CMD_ERASE_BLOCK          = 8,  /* seq8  - 64KB Block Erase (0xD8)       */
 	MT25QU_CMD_WRITE_ENABLE_JUMP    = 9,  /* seq9  - Write Enable + JUMP_TO_CMD(2) */
 	MT25QU_CMD_PAGEPROGRAM_SPI      = 10, /* seq10 - Page Program SPI (0x02)       */
@@ -70,9 +71,45 @@ struct flash_mcux_xspi_data {
 	struct flash_parameters flash_param;
 	uint64_t flash_size;
 	bool is_opi;
+	uint8_t jedec_id[3];
 #if defined(CONFIG_FLASH_PAGE_LAYOUT)
 	struct flash_pages_layout layout;
 #endif
+};
+
+/* Both quad devices support the same single-line JEDEC ID command. */
+static const uint32_t flash_xspi_read_id_lut[5] = {
+	XSPI_LUT_SEQ(kXSPI_Command_SDR, kXSPI_1PAD, 0x9f,
+		     kXSPI_Command_READ_SDR, kXSPI_1PAD, 0x08),
+};
+
+static const uint32_t flash_xspi_w25q128_lut[][5] = {
+	[MT25QU_CMD_MEM_READ] = {
+		XSPI_LUT_SEQ(kXSPI_Command_SDR, kXSPI_1PAD, 0xeb,
+			     kXSPI_Command_RADDR_SDR, kXSPI_4PAD, 0x18),
+		XSPI_LUT_SEQ(kXSPI_Command_MODE_SDR, kXSPI_4PAD, 0xff,
+			     kXSPI_Command_DUMMY_SDR, kXSPI_4PAD, 0x04),
+		XSPI_LUT_SEQ(kXSPI_Command_READ_SDR, kXSPI_4PAD, 0x08,
+			     kXSPI_Command_STOP, kXSPI_1PAD, 0),
+	},
+	[MT25QU_CMD_READ_STATUS] = {
+		XSPI_LUT_SEQ(kXSPI_Command_SDR, kXSPI_1PAD, 0x05,
+			     kXSPI_Command_READ_SDR, kXSPI_1PAD, 0x08),
+	},
+	[MT25QU_CMD_WRITE_ENABLE] = {
+		XSPI_LUT_SEQ(kXSPI_Command_SDR, kXSPI_1PAD, 0x06,
+			     kXSPI_Command_STOP, kXSPI_1PAD, 0),
+	},
+	[MT25QU_CMD_ERASE_SECTOR] = {
+		XSPI_LUT_SEQ(kXSPI_Command_SDR, kXSPI_1PAD, 0x20,
+			     kXSPI_Command_RADDR_SDR, kXSPI_1PAD, 0x18),
+	},
+	[MT25QU_CMD_PAGEPROGRAM_SPI] = {
+		XSPI_LUT_SEQ(kXSPI_Command_SDR, kXSPI_1PAD, 0x02,
+			     kXSPI_Command_RADDR_SDR, kXSPI_1PAD, 0x18),
+		XSPI_LUT_SEQ(kXSPI_Command_WRITE_SDR, kXSPI_1PAD, 0x04,
+			     kXSPI_Command_STOP, kXSPI_1PAD, 0),
+	},
 };
 
 #ifndef MT25QU_RAW_LUT
@@ -610,6 +647,11 @@ static int flash_mcux_xspi_read_jedec_id(const struct device *dev, uint8_t *id)
 	const struct device *xspi_dev = data->xspi_dev;
 	xspi_transfer_t flashXfer;
 
+	if (!data->is_opi) {
+		memcpy(id, data->jedec_id, sizeof(data->jedec_id));
+		return 0;
+	}
+
 	flashXfer.deviceAddress = data->amba_address;
 	flashXfer.cmdType = kXSPI_Read;
 	flashXfer.targetGroup = kXSPI_TargetGroup0;
@@ -630,18 +672,29 @@ static int flash_mcux_xspi_probe(const struct device *dev)
 	const struct device *xspi_dev = data->xspi_dev;
 	struct memc_xspi_dev_config *flash_dev_config = NULL;
 	xspi_device_config_t *dev_config = NULL;
+	const uint32_t *lut_array;
+	size_t lut_count;
+	uint32_t id_buf[2] = {0};
+	const uint8_t *id = (const uint8_t *)id_buf;
+	static const uint8_t mt25qu_id[] = {0x20, 0xbb, 0x18};
+	static const uint8_t w25q128_id[] = {0xef, 0x60, 0x18};
+	bool quad_flash;
+	bool xip = memc_xspi_is_running_xip(xspi_dev);
 	uint32_t key = 0;
 	int ret;
 
-	if (memc_xspi_is_running_xip(xspi_dev)) {
+	if (xip) {
 		key = irq_lock();
 		memc_xspi_wait_bus_idle(xspi_dev);
 	}
 
 	/* Setup the specific flash parameters. */
+	quad_flash = strncmp(data->dev_name, "mt25qu128aba", strlen("mt25qu128aba")) == 0 ||
+		     strncmp(data->dev_name, "w25q128jwbiq", strlen("w25q128jwbiq")) == 0;
 	for (uint32_t i = 0; i < ARRAY_SIZE(device_configs); i++) {
 		if (strncmp(device_configs[i].name_prefix, data->dev_name,
-				strlen(device_configs[i].name_prefix)) == 0) {
+				strlen(device_configs[i].name_prefix)) == 0 ||
+		    (quad_flash && strcmp(device_configs[i].name_prefix, "mt25qu128aba") == 0)) {
 			flash_dev_config = &device_configs[i];
 			data->is_opi = flash_dev_config->is_opi;
 			break;
@@ -668,11 +721,53 @@ static int flash_mcux_xspi_probe(const struct device *dev)
 		/* Default is 266Mhz so it has to be reduced */
 		dev_config->xspiRootClk  = 66000000;
 		printk("XSPI modified root clock = %u Hz\n", dev_config->xspiRootClk);
-		ret = memc_xspi_set_device_config(xspi_dev, dev_config, flash_dev_config->lut_array,
-						  flash_dev_config->lut_count);
+		lut_array = flash_dev_config->lut_array;
+		lut_count = flash_dev_config->lut_count;
+		if (quad_flash) {
+			xspi_transfer_t transfer = {
+				.deviceAddress = data->amba_address,
+				.cmdType = kXSPI_Read,
+				.targetGroup = kXSPI_TargetGroup0,
+				.seqIndex = MT25QU_CMD_READ_ID,
+				.data = id_buf,
+				.dataSize = sizeof(id_buf),
+				.lockArbitration = false,
+			};
+
+			/* Keep the bootloader's AHB read sequence intact during an XIP probe. */
+			if (!xip) {
+				ret = memc_xspi_set_device_config(xspi_dev, dev_config,
+								  lut_array, lut_count);
+				if (ret < 0) {
+					break;
+				}
+			}
+			memc_mcux_xspi_update_lut(xspi_dev, MT25QU_CMD_READ_ID * 5,
+						  flash_xspi_read_id_lut,
+						  ARRAY_SIZE(flash_xspi_read_id_lut));
+			ret = memc_mcux_xspi_transfer(xspi_dev, &transfer);
+			if (ret < 0) {
+				LOG_ERR("Failed to read JEDEC ID: %d", ret);
+				break;
+			}
+			if (memcmp(id, w25q128_id, sizeof(w25q128_id)) == 0) {
+				lut_array = &flash_xspi_w25q128_lut[0][0];
+				lut_count = FLASH_MCUX_XSPI_LUT_ARRAY_SIZE(flash_xspi_w25q128_lut);
+				LOG_INF("Detected W25Q128JW");
+			} else if (memcmp(id, mt25qu_id, sizeof(mt25qu_id)) != 0) {
+				LOG_ERR("Unsupported JEDEC ID: %02x %02x %02x", id[0], id[1],
+					id[2]);
+				ret = -ENODEV;
+				break;
+			} else {
+				LOG_INF("Detected MT25QU128ABA");
+			}
+			memcpy(data->jedec_id, id, sizeof(data->jedec_id));
+		}
+		ret = memc_xspi_set_device_config(xspi_dev, dev_config, lut_array, lut_count);
 	} while (0);
 
-	if (memc_xspi_is_running_xip(xspi_dev)) {
+	if (xip) {
 		irq_unlock(key);
 	
 	}
@@ -691,12 +786,12 @@ static int flash_mcux_xspi_init(const struct device *dev)
 		return -ENODEV;
 	}
 
+	data->amba_address = memc_mcux_xspi_get_ahb_address(xspi_dev);
 	ret = flash_mcux_xspi_probe(dev);
 	if (ret < 0) {
 		return ret;
 	}
 
-	data->amba_address = memc_mcux_xspi_get_ahb_address(xspi_dev);
 	if (data->is_opi) {
 		ret = flash_mcux_xspi_enable_opi(dev);
 	} 
