@@ -25,7 +25,7 @@ struct memc_xspi_dev_config {
  * @param addr_mode: Address mode.
  */
 void memc_mcux_xspi_update_device_addr_mode(const struct device *dev,
-						xspi_device_addr_mode_t addr_mode);
+					    xspi_device_addr_mode_t addr_mode);
 
 /**
  * @brief Get XSPI root clock frequency with Hz.
@@ -70,6 +70,17 @@ int memc_mcux_xspi_transfer(const struct device *dev, xspi_transfer_t *xfer);
  */
 int memc_xspi_set_device_config(const struct device *dev, const xspi_device_config_t *device_config,
 				const uint32_t *lut_array, uint8_t lut_count);
+
+/**
+ * @brief Update the lookup table for the XSPI device.
+ *
+ * @param dev: XSPI device
+ * @param index: Index in the LUT to update.
+ * @param lut_array: Lookup table of XSPI flash commands for device
+ * @param lut_count: number of LUT entries (4 bytes each) in lut array
+ */
+void memc_mcux_xspi_update_lut(const struct device *dev, uint8_t index, const uint32_t *lut_array,
+			       uint8_t lut_count);
 
 /**
  * @brief Get AHB address for XSPI

@@ -36,7 +36,7 @@ struct memc_mcux_xspi_data {
 };
 
 void memc_mcux_xspi_update_device_addr_mode(const struct device *dev,
-						xspi_device_addr_mode_t addr_mode)
+					    xspi_device_addr_mode_t addr_mode)
 {
 	XSPI_Type *base = ((struct memc_mcux_xspi_data *)dev->data)->base;
 
@@ -75,6 +75,14 @@ int memc_xspi_set_device_config(const struct device *dev, const xspi_device_conf
 	XSPI_UpdateLUT(base, 0, lut_array, lut_count);
 
 	return 0;
+}
+
+void memc_mcux_xspi_update_lut(const struct device *dev, uint8_t index, const uint32_t *lut_array,
+			       uint8_t lut_count)
+{
+	struct memc_mcux_xspi_data *data = dev->data;
+
+	XSPI_UpdateLUT(data->base, index, lut_array, lut_count);
 }
 
 uint32_t memc_mcux_xspi_get_ahb_address(const struct device *dev)
@@ -149,21 +157,19 @@ static int memc_mcux_xspi_init(const struct device *dev)
 
 #if defined(CONFIG_XIP) && defined(CONFIG_FLASH_MCUX_XSPI_XIP)
 /* Checks if image flash base address is in the XSPI AHB base region */
-#define MEMC_XSPI_CFG_XIP(n) \
-	((CONFIG_FLASH_BASE_ADDRESS) >= DT_INST_REG_ADDR_BY_IDX(n, 1)) && \
-		((CONFIG_FLASH_BASE_ADDRESS) < \
+#define MEMC_XSPI_CFG_XIP(n)                                                                       \
+	((CONFIG_FLASH_BASE_ADDRESS) >= DT_INST_REG_ADDR_BY_IDX(n, 1)) &&                          \
+		((CONFIG_FLASH_BASE_ADDRESS) <                                                     \
 		 (DT_INST_REG_ADDR_BY_IDX(n, 1) + DT_INST_REG_SIZE_BY_IDX(n, 1)))
 
 #else
 #define MEMC_XSPI_CFG_XIP(node_id) false
 #endif
 
-#define MCUX_XSPI_GET_MDAD(n, idx, x)	\
-	DT_PROP(DT_CHILD(DT_DRV_INST(n), mdad_tg ## idx), x)
-#define MCUX_XSPI_GET_FRAD(n, idx, x)	\
-	DT_PROP(DT_CHILD(DT_DRV_INST(n), frad_region ## idx), x)
+#define MCUX_XSPI_GET_MDAD(n, idx, x) DT_PROP(DT_CHILD(DT_DRV_INST(n), mdad_tg##idx), x)
+#define MCUX_XSPI_GET_FRAD(n, idx, x) DT_PROP(DT_CHILD(DT_DRV_INST(n), frad_region##idx), x)
 
-#define MCUX_XSPI_MDAD_INIT(idx, n)	\
+#define MCUX_XSPI_MDAD_INIT(idx, n)                                                                \
 	COND_CODE_1(DT_NODE_EXISTS(DT_CHILD(DT_DRV_INST(n), mdad_tg ## idx)),	\
 		({	\
 			.enableDescriptorLock =	\
@@ -179,7 +185,7 @@ static int memc_mcux_xspi_init(const struct device *dev)
 			0	\
 		}))
 
-#define MCUX_XSPI_FRAD_INIT(idx, n)	\
+#define MCUX_XSPI_FRAD_INIT(idx, n)                                                                \
 	COND_CODE_1(DT_NODE_EXISTS(DT_CHILD(DT_DRV_INST(n), frad_region ## idx)),	\
 		({	\
 			.startAddress = MCUX_XSPI_GET_FRAD(n, idx, start_address), \
@@ -198,8 +204,8 @@ static int memc_mcux_xspi_init(const struct device *dev)
 			0	\
 		}))
 
-#define MCUX_XSPI_INIT(n)	\
-	PINCTRL_DT_INST_DEFINE(n);	\
+#define MCUX_XSPI_INIT(n)                                                                          \
+	PINCTRL_DT_INST_DEFINE(n);                                                                 \
 	static const struct memc_mcux_xspi_config memc_mcux_xspi_config_##n = {	\
 		.pincfg = PINCTRL_DT_INST_DEV_CONFIG_GET(n),	\
 		.xspi_config = {	\
@@ -242,16 +248,16 @@ static int memc_mcux_xspi_init(const struct device *dev)
 			},	\
 		},	\
 		.frad_valid = DT_NODE_EXISTS(DT_CHILD(DT_DRV_INST(n), frad_region0)),	\
-	};	\
-	static struct memc_mcux_xspi_data memc_mcux_xspi_data_##n = {	\
-		.base = (XSPI_Type *)DT_INST_REG_ADDR(n),	\
-		.xip = MEMC_XSPI_CFG_XIP(n),	\
-		.amba_address = DT_INST_REG_ADDR_BY_IDX(n, 1),	\
-		.clock_dev = DEVICE_DT_GET(DT_INST_CLOCKS_CTLR(n)),	\
-		.clock_subsys = (clock_control_subsys_t)DT_INST_CLOCKS_CELL(n, name),	\
-	};	\
-	DEVICE_DT_INST_DEFINE(n, &memc_mcux_xspi_init, NULL,	\
-		&memc_mcux_xspi_data_##n, &memc_mcux_xspi_config_##n,	\
-		POST_KERNEL, CONFIG_MEMC_INIT_PRIORITY, NULL);
+	};                  \
+	static struct memc_mcux_xspi_data memc_mcux_xspi_data_##n = {                              \
+		.base = (XSPI_Type *)DT_INST_REG_ADDR(n),                                          \
+		.xip = MEMC_XSPI_CFG_XIP(n),                                                       \
+		.amba_address = DT_INST_REG_ADDR_BY_IDX(n, 1),                                     \
+		.clock_dev = DEVICE_DT_GET(DT_INST_CLOCKS_CTLR(n)),                                \
+		.clock_subsys = (clock_control_subsys_t)DT_INST_CLOCKS_CELL(n, name),              \
+	};                                                                                         \
+	DEVICE_DT_INST_DEFINE(n, &memc_mcux_xspi_init, NULL, &memc_mcux_xspi_data_##n,             \
+			      &memc_mcux_xspi_config_##n, POST_KERNEL, CONFIG_MEMC_INIT_PRIORITY,  \
+			      NULL);
 
 DT_INST_FOREACH_STATUS_OKAY(MCUX_XSPI_INIT)
