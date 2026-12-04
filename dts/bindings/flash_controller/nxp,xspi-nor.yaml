@@ -6,3 +6,11 @@ description: NXP XSPI Flash Controller
 compatible: "nxp,xspi-nor"
 
 include: ["nxp,xspi-device.yaml", "jedec,jesd216.yaml"]
+
+properties:
+  jedec-id-auto-detect:
+    type: boolean
+    description: |
+      Detect a supported flash device using its JEDEC ID during initialization.
+      The flash must be in standard SPI mode, and the controller must not be
+      used for execute-in-place or other accesses during detection.

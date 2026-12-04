@@ -13,6 +13,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/irq.h>
+#include <string.h>
 #include "memc_mcux_xspi.h"
 #include "spi_nor.h"
 
@@ -73,6 +74,7 @@ enum {
 
 struct flash_mcux_xspi_config {
 	bool enable_differential_clk;
+	bool jedec_id_auto_detect;
 	xspi_sample_clk_config_t sample_clk_config;
 };
 
@@ -442,6 +444,87 @@ static struct memc_xspi_dev_config device_configs[] = {
 	},
 };
 
+static int flash_mcux_xspi_detect(const struct device *dev)
+{
+	static const uint8_t mt25qu_id[] = {0x20, 0xbb, 0x18};
+	static const uint8_t w25q128_id[] = {0xef, 0x60, 0x18};
+	static const uint32_t read_id_lut[][5] = {
+		{
+			XSPI_LUT_SEQ(kXSPI_Command_SDR, kXSPI_1PAD, 0x9f,
+				     kXSPI_Command_READ_SDR, kXSPI_1PAD, 0x08),
+			XSPI_LUT_SEQ(kXSPI_Command_STOP, kXSPI_1PAD, 0,
+				     kXSPI_Command_STOP, kXSPI_1PAD, 0),
+		},
+	};
+	const struct flash_mcux_xspi_config *flash_config = dev->config;
+	struct flash_mcux_xspi_data *data = dev->data;
+	const struct device *xspi_dev = data->xspi_dev;
+	const struct memc_xspi_dev_config *bootstrap = NULL;
+	xspi_device_config_t config;
+	uint32_t id_buffer = 0;
+	const uint8_t *id = (const uint8_t *)&id_buffer;
+	xspi_transfer_t xfer = {
+		.deviceAddress = memc_mcux_xspi_get_ahb_address(xspi_dev),
+		.cmdType = kXSPI_Read,
+		.seqIndex = 0,
+		.data = &id_buffer,
+		.dataSize = sizeof(mt25qu_id),
+		.targetGroup = kXSPI_TargetGroup0,
+		.lockArbitration = false,
+	};
+	int ret;
+
+	if (memc_xspi_is_running_xip(xspi_dev)) {
+		LOG_ERR("JEDEC detection is not supported while executing from XSPI");
+		return -ENOTSUP;
+	}
+
+	for (size_t i = 0; i < ARRAY_SIZE(device_configs); i++) {
+		if (strcmp(device_configs[i].name_prefix, "mt25qu128aba") == 0) {
+			bootstrap = &device_configs[i];
+			break;
+		}
+	}
+	if (bootstrap == NULL) {
+		LOG_ERR("Missing XSPI JEDEC detection configuration");
+		return -ENOTSUP;
+	}
+
+	config = bootstrap->xspi_dev_config;
+	config.enableCknPad = flash_config->enable_differential_clk;
+	config.sampleClkConfig = flash_config->sample_clk_config;
+	ret = memc_mcux_xspi_get_root_clock(xspi_dev, &config.xspiRootClk);
+	if (ret < 0) {
+		LOG_ERR("Failed to get XSPI root clock: %d", ret);
+		return ret;
+	}
+	config.xspiRootClk = 66000000;
+	ret = memc_xspi_set_device_config(xspi_dev, &config, &read_id_lut[0][0],
+					 FLASH_MCUX_XSPI_LUT_ARRAY_SIZE(read_id_lut));
+	if (ret < 0) {
+		LOG_ERR("Failed to configure XSPI for JEDEC detection: %d", ret);
+		return ret;
+	}
+
+	ret = memc_mcux_xspi_transfer(xspi_dev, &xfer);
+	if (ret < 0) {
+		LOG_ERR("Failed to read JEDEC ID: %d", ret);
+		return ret;
+	}
+
+	LOG_INF("JEDEC ID: %02x %02x %02x", id[0], id[1], id[2]);
+	if (memcmp(id, mt25qu_id, sizeof(mt25qu_id)) == 0) {
+		data->dev_name = "mt25qu128aba";
+	} else if (memcmp(id, w25q128_id, sizeof(w25q128_id)) == 0) {
+		data->dev_name = "w25q128jwbiq";
+	} else {
+		LOG_ERR("Unsupported JEDEC ID: %02x %02x %02x", id[0], id[1], id[2]);
+		return -ENOTSUP;
+	}
+
+	return 0;
+}
+
 static int flash_xspi_nor_wait_bus_busy(const struct device *dev, bool enableOctal)
 {
 	struct flash_mcux_xspi_data *devData = dev->data;
@@ -767,6 +850,7 @@ static int flash_mcux_xspi_probe(const struct device *dev)
 
 static int flash_mcux_xspi_init(const struct device *dev)
 {
+	const struct flash_mcux_xspi_config *config = dev->config;
 	struct flash_mcux_xspi_data *data = dev->data;
 	const struct device *xspi_dev = data->xspi_dev;
 	int ret = 0;
@@ -774,6 +858,13 @@ static int flash_mcux_xspi_init(const struct device *dev)
 	if (!device_is_ready(xspi_dev)) {
 		LOG_ERR("XSPI device is not ready");
 		return -ENODEV;
+	}
+
+	if (config->jedec_id_auto_detect) {
+		ret = flash_mcux_xspi_detect(dev);
+		if (ret < 0) {
+			return ret;
+		}
 	}
 
 	ret = flash_mcux_xspi_probe(dev);
@@ -813,6 +904,7 @@ static DEVICE_API(flash, flash_mcux_xspi_api) = {
 
 #define FLASH_MCUX_XSPI_INIT(n)	\
 	static const struct flash_mcux_xspi_config flash_mcux_xspi_config_##n = {	\
+		.jedec_id_auto_detect = DT_INST_PROP(n, jedec_id_auto_detect),	\
 		.sample_clk_config.sampleClkSource = DT_INST_PROP(n, sample_clk_source),	\
 		.sample_clk_config.enableDQSLatency = DT_INST_PROP(n, enable_dqs_latency),	\
 		.sample_clk_config.dllConfig = {	\
