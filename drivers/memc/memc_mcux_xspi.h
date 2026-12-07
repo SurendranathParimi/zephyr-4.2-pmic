@@ -72,6 +72,17 @@ int memc_xspi_set_device_config(const struct device *dev, const xspi_device_conf
 				const uint32_t *lut_array, uint8_t lut_count);
 
 /**
+ * @brief Update the lookup table for the XSPI device.
+ *
+ * @param dev: XSPI device
+ * @param index: Index in the LUT to update.
+ * @param lut_array: Lookup table of XSPI flash commands for device
+ * @param lut_count: number of LUT entries (4 bytes each) in lut array
+ */
+void memc_mcux_xspi_update_lut(const struct device *dev, uint8_t index, const uint32_t *lut_array,
+			       uint8_t lut_count);
+
+/**
  * @brief Get AHB address for XSPI
  *
  * This address is memory mapped, and can be read and written as though it were internal memory.
