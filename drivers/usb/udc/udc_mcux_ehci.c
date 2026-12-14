@@ -708,6 +708,13 @@ static int udc_mcux_init(const struct device *dev)
 		return -ENOMEM;
 	}
 
+	if (!IS_ENABLED(CONFIG_UDC_DRIVER_HIGH_SPEED_SUPPORT_ENABLED)) {
+		/* Disable the High-Speed chirp. deviceInit() resets the
+		 * controller, so this must be set after it.
+		 */
+		((USBHS_Type *)config->base)->PORTSC1 |= USBHS_PORTSC1_PFSC_MASK;
+	}
+
 	/* enable USB interrupt */
 	config->irq_enable_func(dev);
 
@@ -820,7 +827,7 @@ static int udc_mcux_driver_preinit(const struct device *dev)
 	/* Requires udc_mcux_host_wakeup() implementation */
 	data->caps.rwup = false;
 	data->caps.mps0 = USB_MCUX_MPS0;
-	data->caps.hs = true;
+	data->caps.hs = IS_ENABLED(CONFIG_UDC_DRIVER_HIGH_SPEED_SUPPORT_ENABLED);
 	priv->dev = dev;
 
 	pinctrl_apply_state(config->pincfg, PINCTRL_STATE_DEFAULT);
